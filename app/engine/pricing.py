@@ -33,6 +33,18 @@ def effective_price(offers: list[Offer]) -> Decimal | None:
     return median(offer.price for offer in _best_first(offers)[:TOP_OFFERS])
 
 
+def best_offer(offers: list[Offer], quantity: Decimal | None = None) -> Offer | None:
+    """Найвигідніше оголошення сторони.
+
+    З quantity — серед тих, де вистачає обсягу на всю кількість активу; якщо таких немає,
+    просто найвигідніше.
+    """
+    ranked = _best_first(offers) if offers else []
+    if quantity is not None:
+        ranked = [offer for offer in ranked if offer.available >= quantity] or ranked
+    return ranked[0] if ranked else None
+
+
 def typical_amount(offers: list[Offer]) -> Decimal | None:
     """Типова сума угоди — медіана мінімальних лімітів. Не залежить від валюти."""
     return median(offer.min_amount for offer in offers) if offers else None

@@ -9,10 +9,20 @@ from statistics import median
 
 import networkx as nx
 
-from app.domain import Deal, FeeSchedule, MarketSnapshot, Offer, Opportunity, Side, Step
+from app.domain import (
+    Deal,
+    FeeSchedule,
+    MarketSnapshot,
+    Offer,
+    Opportunity,
+    Side,
+    Step,
+    StepOffer,
+)
 from app.engine.fees import calculate_deal, trade_fee_rate
 from app.engine.filters import filter_by_amount, filter_reliable
 from app.engine.pricing import (
+    best_offer,
     effective_price,
     market_snapshot,
     quantity_for,
@@ -55,7 +65,21 @@ def _group_offers(offers: Iterable[Offer]) -> dict[PairKey, dict[str, dict[Side,
     return grouped
 
 
-def _steps(pair: PairKey, buy_exchange: str, sell_exchange: str, deal: Deal) -> list[Step]:
+def _step_offer(offers: list[Offer], quantity: Decimal) -> StepOffer | None:
+    offer = best_offer(offers, quantity)
+    if offer is None:
+        return None
+    return StepOffer(external_id=offer.external_id, price=offer.price, merchant=offer.merchant)
+
+
+def _steps(
+    pair: PairKey,
+    buy_exchange: str,
+    sell_exchange: str,
+    deal: Deal,
+    buy_offers: list[Offer],
+    sell_offers: list[Offer],
+) -> list[Step]:
     asset, fiat = pair
     steps = [
         Step(
@@ -66,6 +90,7 @@ def _steps(pair: PairKey, buy_exchange: str, sell_exchange: str, deal: Deal) -> 
             price=deal.buy_price,
             amount_in=deal.investment,
             amount_out=deal.quantity,
+            offer=_step_offer(buy_offers, deal.quantity),
         )
     ]
     if buy_exchange != sell_exchange:
@@ -87,6 +112,7 @@ def _steps(pair: PairKey, buy_exchange: str, sell_exchange: str, deal: Deal) -> 
             price=deal.sell_price,
             amount_in=deal.sell_quantity,
             amount_out=deal.investment + deal.net_profit,
+            offer=_step_offer(sell_offers, deal.sell_quantity),
         )
     )
     return steps
@@ -156,7 +182,7 @@ def _evaluate(
         sell_exchange=sell_exchange,
         buy_price=buy_price,
         sell_price=sell_price,
-        steps=_steps(pair, buy_exchange, sell_exchange, deal),
+        steps=_steps(pair, buy_exchange, sell_exchange, deal, usable_buy, usable_sell),
         spread_pct=deal.spread_pct,
         net_spread_pct=deal.net_spread_pct,
         estimated_profit=deal.net_profit,
@@ -266,7 +292,7 @@ def _build_graph(quotes: Iterable[MarketSnapshot], fees: FeeMap) -> nx.DiGraph:
 class _Leg:
     price: Decimal
     available: Decimal
-    offers_count: int
+    offers: list[Offer]
 
 
 def _leg(book: list[Offer], fiat_amount: Decimal) -> _Leg | None:
@@ -275,7 +301,7 @@ def _leg(book: list[Offer], fiat_amount: Decimal) -> _Leg | None:
     price = effective_price(usable)
     if price is None or len(usable) < MIN_MARKET_OFFERS:
         return None
-    return _Leg(price, sum((offer.available for offer in usable), Decimal(0)), len(usable))
+    return _Leg(price, sum((offer.available for offer in usable), Decimal(0)), usable)
 
 
 @dataclass(frozen=True, slots=True)
@@ -340,7 +366,7 @@ def _walk(
         if held > leg.available:
             return None
         capacity = min(capacity, leg.available * first_quantity / held)
-        offers_count = min(offers_count, leg.offers_count) if offers_count else leg.offers_count
+        offers_count = min(offers_count, len(leg.offers)) if offers_count else len(leg.offers)
         steps.append(
             Step(
                 exchange=quote.exchange,
@@ -350,6 +376,7 @@ def _walk(
                 price=leg.price,
                 amount_in=_amount(before),
                 amount_out=_amount(net),
+                offer=_step_offer(leg.offers, held),
             )
         )
     return _Walk(net, gross, steps, capacity, offers_count)

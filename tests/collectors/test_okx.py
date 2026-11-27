@@ -51,7 +51,7 @@ async def test_buy_side_asks_for_sellers_and_normalizes(adapter: OkxAdapter) -> 
     assert first.price == Decimal("46.70")
     assert first.available == 100
     assert (first.min_amount, first.max_amount) == (2181, 2181)
-    assert first.merchant.id == "67e5f74b60"
+    assert first.merchant.id == "0d6be02944"
     assert first.merchant.nickname == "P2P_SantexniK"
     assert first.merchant.completion_rate == Decimal("0.9893")
     assert first.external_id == "261108195229871"

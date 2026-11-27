@@ -3,8 +3,18 @@ from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, Field
 
+from app.domain.merchant import Merchant
+
 OpportunityKind = Literal["spread", "cross_exchange", "chain"]
 RiskLevel = Literal["low", "medium", "high"]
+
+
+class StepOffer(BaseModel):
+    """Найвигідніше оголошення кроку, що приймає його суму: його відкриває посилання на біржу."""
+
+    external_id: str | None = None
+    price: Decimal
+    merchant: Merchant
 
 
 class Step(BaseModel):
@@ -22,6 +32,7 @@ class Step(BaseModel):
     payment_method: str | None = None
     amount_in: Decimal | None = None
     amount_out: Decimal | None = None
+    offer: StepOffer | None = Field(default=None, description="Найкраще оголошення; None — переказ")
 
 
 class Opportunity(BaseModel):

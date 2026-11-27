@@ -4,6 +4,7 @@ import pytest
 
 from app.engine.pricing import (
     average_price,
+    best_offer,
     effective_price,
     exchange_snapshots,
     fill_order,
@@ -151,6 +152,38 @@ def test_fill_order_without_usable_offers() -> None:
     assert fill_order([], Decimal(100)) is None
     big_lot = make_offer("41.10", min_amount="350000", max_amount="900000")
     assert fill_order([big_lot], Decimal(1)) is None
+
+
+def test_best_offer_of_empty_side_is_none() -> None:
+    assert best_offer([]) is None
+
+
+def test_best_offer_on_buy_side_is_cheapest() -> None:
+    offers = [make_offer("41.30", merchant_id="a"), make_offer("41.10", merchant_id="b")]
+
+    assert best_offer(offers) == offers[1]
+
+
+def test_best_offer_on_sell_side_is_most_expensive() -> None:
+    offers = [
+        make_offer("41.30", "SELL", merchant_id="a"),
+        make_offer("41.10", "SELL", merchant_id="b"),
+    ]
+
+    assert best_offer(offers) == offers[0]
+
+
+def test_best_offer_prefers_offer_with_enough_volume() -> None:
+    small = make_offer("41.00", merchant_id="small", available="50")
+    enough = make_offer("41.20", merchant_id="enough", available="600")
+
+    assert best_offer([small, enough], Decimal(500)) == enough
+
+
+def test_best_offer_without_enough_volume_is_still_the_best_price() -> None:
+    offers = [make_offer("41.20", merchant_id="a"), make_offer("41.00", merchant_id="b")]
+
+    assert best_offer(offers, Decimal(5000)) == offers[1]
 
 
 def test_typical_amount_is_median_of_minimums() -> None:

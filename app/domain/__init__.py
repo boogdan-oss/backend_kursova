@@ -29,7 +29,7 @@ from app.domain.fees import FeeSchedule
 from app.domain.market import CollectorStatus, Freshness, MarketSnapshot, P2PMarket
 from app.domain.merchant import Merchant
 from app.domain.offer import Offer, Side
-from app.domain.opportunity import Opportunity, OpportunityKind, RiskLevel, Step
+from app.domain.opportunity import Opportunity, OpportunityKind, RiskLevel, Step, StepOffer
 from app.domain.roles import Role, is_staff, outranks
 
 __all__ = [
@@ -69,6 +69,7 @@ __all__ = [
     "SnapshotEvent",
     "SnapshotUpdate",
     "Step",
+    "StepOffer",
     "TrendingPair",
     "UserHit",
     "is_staff",

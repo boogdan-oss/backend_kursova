@@ -145,7 +145,7 @@ class OkxAdapter(ExchangeAdapter):
             available=available,
             payment_methods=list(payments),
             merchant=Merchant(
-                id=str(item["merchantId"]),
+                id=str(item.get("publicUserId") or item["merchantId"]),
                 nickname=str(item.get("nickName", "")),
                 orders_30d=int(item.get("completedOrderQuantity", 0)),
                 completion_rate=Decimal(item.get("completedRate") or 0),

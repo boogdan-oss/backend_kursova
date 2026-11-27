@@ -332,6 +332,28 @@ def test_cross_exchange_steps_show_what_you_give_and_get() -> None:
     assert sell.amount_out - Decimal(20000) == pytest.approx(found.estimated_profit, abs=1)
 
 
+def test_trade_steps_point_to_best_offer_that_accepts_the_deal() -> None:
+    offers = [
+        offer("binance", "BUY", "41.00", merchant_id="cheap"),
+        offer("binance", "BUY", "40.90", merchant_id="too_small", max_amount="5000"),
+        offer("binance", "BUY", "41.20", merchant_id="dear"),
+        offer("binance", "SELL", "40.50"),
+        offer("bybit", "BUY", "42.50"),
+        offer("bybit", "SELL", "41.80", merchant_id="top"),
+        offer("bybit", "SELL", "41.60", merchant_id="low"),
+    ]
+    offers[0] = offers[0].model_copy(update={"external_id": "ad-1"})
+
+    (found,) = find(offers, FEES, NOW, investment=Decimal(20000))
+
+    buy, transfer, sell = found.steps
+    assert buy.offer is not None and sell.offer is not None
+    assert (buy.offer.merchant.id, buy.offer.external_id) == ("cheap", "ad-1")
+    assert buy.offer.price == Decimal("41.00")
+    assert transfer.offer is None
+    assert (sell.offer.merchant.id, sell.offer.price) == ("top", Decimal("41.80"))
+
+
 def market(
     exchange: str,
     asset: str,
@@ -530,6 +552,17 @@ def test_chain_steps_name_every_currency_and_amount() -> None:
     assert best.steps[-1].amount_out - Decimal(20000) == pytest.approx(
         best.estimated_profit, abs=Decimal("0.01")
     )
+
+
+def test_chain_trade_steps_point_to_their_best_offer() -> None:
+    (best, *_) = chains(*PROFITABLE_LOOP)
+
+    for step in best.steps:
+        if step.action == "TRANSFER":
+            assert step.offer is None
+            continue
+        assert step.offer is not None
+        assert step.offer.price == step.price
 
 
 def test_chain_step_must_fit_offer_limits() -> None:
