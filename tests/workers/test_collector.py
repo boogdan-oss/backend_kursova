@@ -15,7 +15,13 @@ from app.services.collect_service import MarketStatsTracker
 from app.services.opportunity_service import OpportunityScanner
 from app.services.storage_service import StorageGuard
 from app.workers import collector as collector_module
-from app.workers.collector import ExchangeCollector, parse_pairs, run_every
+from app.workers.collector import (
+    ExchangeCollector,
+    parse_pairs,
+    run_every,
+    stalled_exchanges,
+    watchdog,
+)
 
 
 def test_parse_pairs() -> None:
@@ -214,3 +220,64 @@ async def test_exchange_status_follows_cooldown(
     await collector.report_status()
     assert saved[-1] == ("binance", "active")
     assert published[-1].limiter_state == "ok"
+
+
+def test_working_collector_is_not_stalled(collector: ExchangeCollector) -> None:
+    now = collector.last_activity + 10
+
+    assert collector.stalled_for(now) == 10
+    assert stalled_exchanges([collector], 180, now) == {}
+
+
+def test_collector_without_progress_is_stalled(collector: ExchangeCollector) -> None:
+    now = collector.last_activity + 200
+
+    assert stalled_exchanges([collector], 180, now) == {"binance": 200}
+
+
+def test_rate_limiter_pause_is_not_a_stall(collector: ExchangeCollector) -> None:
+    collector.adapter.limiter.on_blocked(retry_after=600)
+    now = collector.last_activity + 200
+
+    assert stalled_exchanges([collector], 180, now) == {}
+    assert collector.last_activity == now
+
+
+async def test_worker_marks_activity_while_storage_is_full(
+    collector: ExchangeCollector, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def stop_on_pause(stop: asyncio.Event, _: float) -> None:
+        stop.set()
+
+    collector._storage.full = True
+    collector.last_activity = 0.0
+    monkeypatch.setattr(collector_module, "pause", stop_on_pause)
+
+    await asyncio.wait_for(collector._worker(), timeout=5)
+
+    assert collector.last_activity > 0
+
+
+async def test_watchdog_exits_when_collector_hangs(
+    collector: ExchangeCollector, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    codes: list[int] = []
+
+    async def no_wait(_: asyncio.Event, __: float) -> None:
+        return None
+
+    monkeypatch.setattr(collector_module, "pause", no_wait)
+    collector.last_activity -= 1000
+
+    await asyncio.wait_for(watchdog(collector._stop, [collector], 180, codes.append), timeout=5)
+
+    assert codes == [1]
+
+
+async def test_watchdog_stops_quietly_with_collector(collector: ExchangeCollector) -> None:
+    codes: list[int] = []
+    collector._stop.set()
+
+    await asyncio.wait_for(watchdog(collector._stop, [collector], 180, codes.append), timeout=5)
+
+    assert codes == []

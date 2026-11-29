@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     data_stale_after_sec: float = 60.0
     collector_storage_gb_per_exchange: float = 2.0
     collector_min_free_disk_gb: float = 3.0
+    collector_watchdog_sec: float = 180.0
 
     jwt_secret: str = ""
     jwt_access_ttl_min: int = 30

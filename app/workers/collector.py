@@ -1,7 +1,10 @@
 """Процес збору даних: `python -m app.workers.collector`."""
 
 import asyncio
+import os
 import signal
+import sys
+import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -44,6 +47,8 @@ STORAGE_CHECK_INTERVAL_SEC = 300.0
 STORAGE_FULL_PAUSE_SEC = 60.0
 NEVER_FETCHED = datetime.min.replace(tzinfo=UTC)
 POPULAR_MIN_OFFERS = 20
+WATCHDOG_INTERVAL_SEC = 30.0
+WATCHDOG_EXIT_CODE = 1
 
 log = structlog.get_logger()
 
@@ -103,6 +108,19 @@ class ExchangeCollector:
         self._priority_pairs = parse_pairs(settings.collector_priority_pairs)
         self._started_at = datetime.now(UTC)
         self._exchange_status: ExchangeStatus | None = None
+        self.last_activity = time.monotonic()
+
+    def stalled_for(self, now: float) -> float:
+        """Скільки секунд жоден воркер біржі не повертався до черги; 0 — працює чи чекає навмисно.
+
+        Воркер оновлює last_activity на кожному колі: і після задачі, і коли черга порожня,
+        і на паузі через повний диск. Застаріти воно може лише тоді, коли всі воркери застрягли
+        всередині збору. Пауза rate limiter (Retry-After, кулдаун) — теж навмисне очікування.
+        """
+        if self.adapter.limiter.state != "ok":
+            self.last_activity = now
+            return 0.0
+        return max(now - self.last_activity, 0.0)
 
     async def run(self) -> None:
         await asyncio.gather(
@@ -115,6 +133,7 @@ class ExchangeCollector:
 
     async def _worker(self) -> None:
         while not self._stop.is_set():
+            self.last_activity = time.monotonic()
             if self._storage.full:
                 await pause(self._stop, STORAGE_FULL_PAUSE_SEC)
                 continue
@@ -210,6 +229,40 @@ class ExchangeCollector:
         )
 
 
+def hard_exit(code: int) -> None:
+    """Вихід без очікування задач, але з уже записаними логами."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)
+
+
+def stalled_exchanges(
+    collectors: list[ExchangeCollector], limit_sec: float, now: float
+) -> dict[str, float]:
+    """Біржі, чиї воркери довше за limit_sec не повертались до черги."""
+    stalled = {collector.adapter.name: collector.stalled_for(now) for collector in collectors}
+    return {name: round(sec) for name, sec in stalled.items() if sec > limit_sec}
+
+
+async def watchdog(
+    stop: asyncio.Event,
+    collectors: list[ExchangeCollector],
+    limit_sec: float,
+    exit_process: Callable[[int], None] = hard_exit,
+) -> None:
+    """Зависання збору → завершити процес, щоб Docker (restart: unless-stopped) підняв його знову.
+
+    Вихід жорсткий: якщо воркери застрягли в запиті чи в БД, звичайне завершення теж повисне.
+    """
+    while not stop.is_set():
+        await pause(stop, WATCHDOG_INTERVAL_SEC)
+        stalled = stalled_exchanges(collectors, limit_sec, time.monotonic())
+        if stalled and not stop.is_set():
+            log.error("collector.watchdog_restart", stalled_sec=stalled, limit_sec=limit_sec)
+            exit_process(WATCHDOG_EXIT_CODE)
+            return
+
+
 async def run() -> None:
     settings = get_settings()
     setup_logging(settings.log_level)
@@ -252,6 +305,9 @@ async def run() -> None:
         run_every(stop, STORAGE_CHECK_INTERVAL_SEC, storage.enforce),
     ]
     background_names = ["opportunities", "storage"]
+    if settings.collector_watchdog_sec > 0:
+        background.append(watchdog(stop, collectors, settings.collector_watchdog_sec))
+        background_names.append("watchdog")
     if telegram is not None:
         background.append(poll_updates(stop, telegram, get_redis))
         background_names.append("telegram")

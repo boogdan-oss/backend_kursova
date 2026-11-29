@@ -1,10 +1,8 @@
 from typing import Annotated
-
 from fastapi import Depends, HTTPException, Query, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import AfterValidator
 from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.collectors.registry import available_exchanges
 from app.core.security import InvalidToken, decode_token
 from app.db.models import User, UserRole
